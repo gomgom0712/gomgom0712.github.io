@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>지렁이 게임</title>
+  <style>
+    body {
+      background: #222;
+      color: #fff;
+      font-family: Arial, sans-serif;
+      text-align: center;
+      margin: 0; padding: 0;
+    }
+    h1 { margin: 20px 0; }
+    canvas {
+      background: #000;
+      display: block;
+      margin: 0 auto;
+      border: 2px solid #444;
+      width: 90vw;
+      max-width: 800px;
+      height: auto;
+    }
+    .menu { margin: 15px; }
+    button {
+      padding: 10px 20px;
+      margin: 5px;
+      background: #444;
+      color: #fff;
+      border: none;
+      border-radius: 5px;
+      cursor: pointer;
+      font-size: 16px;
+    }
+    button:hover { background: #666; }
+    #gameOverMenu { display: none; margin-top: 20px; }
+    #ranking { margin: 20px auto; max-width: 600px; text-align: left; }
+    table {
+      width: 100%; border-collapse: collapse; margin-top: 10px;
+    }
+    th, td { border: 1px solid #666; padding: 5px; text-align: center; }
+    #controls { display: none; margin: 20px auto; width: 200px; }
+    .ctrl-btn {
+      width: 60px; height: 60px; margin: 5px;
+      background: #555; border-radius: 50%;
+      font-size: 24px; color: #fff; border: none;
+    }
+    @media (max-width: 768px) { #controls { display: block; } }
+    #settingsModal {
+      display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+      background: rgba(0,0,0,0.7); justify-content: center; align-items: center;
+    }
+    #settingsBox {
+      background: #333; padding: 20px; border-radius: 10px; max-width: 300px;
+    }
+  </style>
+</head>
+<body>
+  <h1>지렁이 게임</h1>
+  <div class="menu">
+    <button onclick="selectMode('easy')">초보</button>
+    <button onclick="selectMode('normal')">중수</button>
+    <button onclick="selectMode('hard')">고수</button>
+    <button onclick="openSettings()">⚙️ 설정</button>
+  </div>
+  <canvas id="game"></canvas>
+
+  <div id="controls">
+    <div><button class="ctrl-btn" onclick="move('UP')">⬆️</button></div>
+    <div>
+      <button class="ctrl-btn" onclick="move('LEFT')">⬅️</button>
+      <button class="ctrl-btn" onclick="move('DOWN')">⬇️</button>
+      <button class="ctrl-btn" onclick="move('RIGHT')">➡️</button>
+    </div>
+  </div>
+
+  <div id="gameOverMenu">
+    <h2>게임 오버!</h2>
+    <p id="finalScore"></p>
+    <button onclick="restartGame()">다시하기</button>
+  </div>
+
+  <div id="ranking">
+    <h3>랭킹</h3>
+    <p id="myBest"></p>
+    <table id="rankingTable">
+      <thead><tr><th>순위</th><th>닉네임</th><th>점수</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </div>
+
+  <div id="settingsModal">
+    <div id="settingsBox">
+      <h3>조작 방식 선택</h3>
+      <button onclick="setControlType('arrow')">화살표키</button>
+      <button onclick="setControlType('wasd')">WASD</button>
+      <br/><br/>
+      <button onclick="closeSettings()">닫기</button>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d");
+    let box = 20;
+
+    let snake, direction, foods, bombs, score, game, bombTimer;
+    let gameSpeed, bombSpeed, foodCount, bombCount, canvasSize, currentMode;
+    let isPlaying = false, isGameOver = false;
+    let controlType = localStorage.getItem("controlType") || "arrow";
+
+    let nickname = localStorage.getItem("nickname");
+    if (!nickname) {
+      nickname = prompt("닉네임을 입력하세요:") || "플레이어";
+      localStorage.setItem("nickname", nickname);
+    }
+
+    function setCanvasSize(size) {
+      canvas.width = size * box;
+      canvas.height = size * box;
+    }
+
+    function resetGame() {
+      snake = [{x: 9*box, y: 9*box}];
+      direction = "RIGHT";
+      score = 0;
+      foods = generateFoods();
+      bombs = generateBombs();
+    }
+
+    function spawnItem(exclude=[]) {
+      let pos;
+      do {
+        pos = {
+          x: Math.floor(Math.random()*canvasSize)*box,
+          y: Math.floor(Math.random()*canvasSize)*box
+        };
+      } while (exclude.some(e=>e.x===pos.x && e.y===pos.y));
+      return pos;
+    }
+
+    function generateFoods() {
+      let arr = [];
+      for(let i=0;i<foodCount;i++) arr.push(spawnItem([...arr]));
+      return arr;
+    }
+
+    function spawnBomb(exclude=[]) {
+      let pos;
+      do {
+        pos = {
+          x: Math.floor(Math.random()*canvasSize)*box,
+          y: Math.floor(Math.random()*canvasSize)*box,
+          dx: (Math.random()<0.5?-1:1)*box,
+          dy: (Math.random()<0.5?-1:1)*box
+        };
+      } while(exclude.some(e=>e.x===pos.x && e.y===pos.y));
+      return pos;
+    }
+
+    function generateBombs() {
+      let arr = [];
+      for(let i=0;i<bombCount;i++) arr.push(spawnBomb([...foods,...arr]));
+      return arr;
+    }
+
+    function moveBombs() {
+      bombs.forEach(b=>{
+        b.x+=b.dx; b.y+=b.dy;
+        if(b.x<0||b.x>=canvas.width) b.dx*=-1;
+        if(b.y<0||b.y>=canvas.height) b.dy*=-1;
+      });
+    }
+
+    function drawGame() {
+      ctx.clearRect(0,0,canvas.width,canvas.height);
+
+      for(let i=0;i<snake.length;i++){
+        ctx.fillStyle = i===0?"lime":"green";
+        ctx.fillRect(snake[i].x,snake[i].y,box,box);
+      }
+      // 음식: 노란색
+      ctx.fillStyle="yellow";
+      foods.forEach(f=>ctx.fillRect(f.x,f.y,box,box));
+      // 폭탄: 빨간색
+      ctx.fillStyle="red";
+      bombs.forEach(b=>ctx.fillRect(b.x,b.y,box,box));
+      ctx.fillStyle="white";
+      ctx.font="20px Arial";
+      ctx.fillText(`점수: ${score}`,box,20);
+
+      let headX=snake[0].x, headY=snake[0].y;
+      if(direction==="LEFT") headX-=box;
+      if(direction==="RIGHT") headX+=box;
+      if(direction==="UP") headY-=box;
+      if(direction==="DOWN") headY+=box;
+
+      if(headX<0||headX>=canvas.width||headY<0||headY>=canvas.height||
+         snake.some(seg=>seg.x===headX&&seg.y===headY)||
+         bombs.some(b=>b.x===headX&&b.y===headY)){
+        gameOver();
+        return;
+      }
+
+      let ate=foods.findIndex(f=>f.x===headX&&f.y===headY);
+      if(ate>-1){
+        score++;
+        foods.splice(ate,1);
+        foods.push(spawnItem([...foods,...snake,...bombs]));
+      }else snake.pop();
+
+      snake.unshift({x:headX,y:headY});
+    }
+
+    function gameOver(){
+      clearInterval(game); clearInterval(bombTimer);
+      document.getElementById("gameOverMenu").style.display="block";
+      document.getElementById("finalScore").textContent=`최종 점수: ${score}`;
+      isPlaying=false; isGameOver=true;
+      saveScore(score);
+      loadRanking();
+    }
+
+    document.addEventListener("keydown",e=>{
+      if(!isPlaying&&!isGameOver){game=setInterval(drawGame,gameSpeed);isPlaying=true;}
+
+      if(controlType==="arrow"){
+        if(e.key==="ArrowLeft"&&direction!=="RIGHT")direction="LEFT";
+        if(e.key==="ArrowRight"&&direction!=="LEFT")direction="RIGHT";
+        if(e.key==="ArrowUp"&&direction!=="DOWN")direction="UP";
+        if(e.key==="ArrowDown"&&direction!=="UP")direction="DOWN";
+      }else if(controlType==="wasd"){
+        if(e.key==="a"&&direction!=="RIGHT")direction="LEFT";
+        if(e.key==="d"&&direction!=="LEFT")direction="RIGHT";
+        if(e.key==="w"&&direction!=="DOWN")direction="UP";
+        if(e.key==="s"&&direction!=="UP")direction="DOWN";
+      }
+    });
+
+    function move(dir){
+      if(!isPlaying&&!isGameOver){game=setInterval(drawGame,gameSpeed);isPlaying=true;}
+      if(dir==="LEFT"&&direction!=="RIGHT")direction="LEFT";
+      if(dir==="RIGHT"&&direction!=="LEFT")direction="RIGHT";
+      if(dir==="UP"&&direction!=="DOWN")direction="UP";
+      if(dir==="DOWN"&&direction!=="UP")direction="DOWN";
+    }
+
+    function saveScore(score){
+      let data=JSON.parse(localStorage.getItem("rankingData")||"{}");
+      if(!data[currentMode])data[currentMode]=[];
+      let existing=data[currentMode].find(p=>p.name===nickname);
+      if(existing){if(score>existing.score)existing.score=score;}
+      else data[currentMode].push({name:nickname,score});
+      data[currentMode].sort((a,b)=>b.score-a.score);
+      data[currentMode]=data[currentMode].slice(0,10);
+      localStorage.setItem("rankingData",JSON.stringify(data));
+    }
+
+    function loadRanking(){
+      let data=JSON.parse(localStorage.getItem("rankingData")||"{}");
+      let list=data[currentMode]||[];
+      const tbody=document.querySelector("#rankingTable tbody");
+      tbody.innerHTML="";
+      list.forEach((p,i)=>{
+        tbody.innerHTML+=`<tr><td>${i+1}</td><td>${p.name}</td><td>${p.score}</td></tr>`;
+      });
+      let myScore=list.find(p=>p.name===nickname)?.score||0;
+      document.getElementById("myBest").textContent=`내 최고 기록: ${myScore}점`;
+    }
+
+    function selectMode(mode){
+      clearInterval(game);clearInterval(bombTimer);
+      if(mode==="easy"){gameSpeed=145;bombSpeed=150;canvasSize=20;foodCount=2;bombCount=2;}
+      else if(mode==="normal"){gameSpeed=125;bombSpeed=125;canvasSize=30;foodCount=4;bombCount=5;}
+      else{gameSpeed=95;bombSpeed=100;canvasSize=40;foodCount=6;bombCount=7;}
+      currentMode=mode;setCanvasSize(canvasSize);startGame();
+    }
+
+    function startGame(){
+      resetGame();document.getElementById("gameOverMenu").style.display="none";
+      isPlaying=false;isGameOver=false;loadRanking();
+      bombTimer=setInterval(moveBombs,bombSpeed);
+    }
+
+    function restartGame(){selectMode(currentMode);}
+
+    function openSettings(){document.getElementById("settingsModal").style.display="flex";}
+    function closeSettings(){document.getElementById("settingsModal").style.display="none";}
+    function setControlType(type){
+      controlType=type;
+      localStorage.setItem("controlType",type);
+      alert(type==="arrow"?"화살표키로 설정됨":"WASD로 설정됨");
+      closeSettings();
+    }
+  </script>
+</body>
+</html>
